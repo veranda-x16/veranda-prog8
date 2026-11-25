@@ -1,0 +1,9 @@
+# Veranda application header (Veranda's tools/vpack.py lists the keys)
+name        = P8 Callbacks
+class       = P8Callbacks
+version     = 1.0
+author      = You
+description = A Veranda application written in Prog8.
+mode        = 640x480
+api         = 1
+icon        = icon.pbm

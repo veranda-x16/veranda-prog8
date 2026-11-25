@@ -1,0 +1,9 @@
+name        = VKX Test
+class       = VKXTest
+version     = 1.0
+author      = vkx
+description = VIDKIT excursions from a Veranda program.
+mode        = 640x480
+api         = 2
+overlays    = banked
+icon        = icon.pbm
