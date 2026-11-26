@@ -52,6 +52,7 @@ vkx {
     const ubyte STOPPED   = 2          ; the user pressed ESC
     const ubyte BAD_ROM   = 3          ; VIDKIT needs ROM R48 or later
     const ubyte NEEDS_SD  = 4          ; a high-bandwidth (SPI) video: SD card only, not HostFS
+    const ubyte SKIPPED   = 5          ; the user pressed skip_key (VIDKIT's KEY_EXTRA)
 
     ; ---------------------------------------------------------------- set by the program
     uword redraw                       ; a sub: draw the whole screen again (both screens: the
@@ -70,16 +71,21 @@ vkx {
                                        ; (vkx.mouse_poll), set stop_request / pause_request
     bool  stop_request                 ; set (by control, or anything) to stop play
     bool  pause_request                ; set to pause, clear to go on (control keeps being called)
+    ubyte skip_key                     ; not 0: this key (PETSCII, e.g. 9 Tab) ends a play as SKIPPED,
+                                       ; through VIDKIT's KEY_EXTRA (SET_KEYEXTRA); 0: no such key
 
     ; a run of videos in one excursion (no window between them): after the first
     ; video finishes, the next name of `chain` (chain_len of them, videos only:
     ; the run ends at anything else), or with chain_repeat the same one again,
     ; until one is stopped. Each fades to black before the next. Set before play().
+    ; A video ended by skip_key goes on to the next name (never the same one
+    ; again); with chain_auto false, only a skip goes on (one that finishes ends it).
     const ubyte CHAIN_MAX = 16
     uword[CHAIN_MAX] chain             ; the names (without extensions), in the program's memory
     long[CHAIN_MAX] chain_start        ; > 0: that video starts at this frame (a bookmark)
     ubyte chain_len
     bool  chain_repeat
+    bool  chain_auto = true            ; a video that finishes goes on to the next (false: a skip only)
     ubyte chain_played                 ; how many of chain played after the first (play() sets it)
 
     ; ---------------------------------------------------------------- what the last play() found
@@ -128,6 +134,8 @@ vkx {
     const uword A_CLOSE_MEDIA   = $A01E
     const uword A_PLAY_TO_TIMER = $A033
     const uword A_SET_STARTTIME_JIFFIES = $A036
+    const uword A_SET_KEYEXTRA  = $A03F   ; A: the extra exit key (MANEXIT returns it)
+    const uword A_CLEAR_KEYEXTRA = $A042
     const uword B_SET_FRAME_DRIVER = $A012
     const uword B_HIDE_SPRITES  = $A024
     const uword B_HOOK_CONTROL1 = $AA1E   ; R7: KeyController1 (standard and SPI engines)
@@ -241,6 +249,7 @@ vkx {
         ; (and for audio the end of the file, as VIDKIT's own AudioCheck does)
         cx16.r7 = &kc1
         void vk(bank_a + 1, B_HOOK_CONTROL1)
+        key_extra()
 
         if was_video {
             fps = VK_FPS
@@ -280,11 +289,12 @@ vkx {
             video_out()
             ; a run of videos: the next straight after, Veranda left parked
             ; (a stop - Esc, the Stop button, stop_request - always ends it, F5 or not)
-            while result == FINISHED {
+            while result == FINISHED or result == SKIPPED {
                 uword next = 0
-                if chain_repeat or loop_requested
+                bool again = (chain_repeat or loop_requested) and result == FINISHED
+                if again
                     next = basename
-                else if chain_played < chain_len
+                else if chain_played < chain_len and (chain_auto or result == SKIPPED)
                     next = chain[chain_played]
                 if next == 0
                     break
@@ -295,16 +305,17 @@ vkx {
                     break
                 if VK_IS_SPI_VIDEO != 0 and is_hostfs()
                     break
-                if not (chain_repeat or loop_requested)
+                if not again
                     chain_played++
                 VK_VOLUME = volume
                 cx16.r7 = &kc1                     ; (LOAD_MEDIA puts VIDKIT's own back)
                 void vk(bank_a + 1, B_HOOK_CONTROL1)
+                key_extra()
                 fps = VK_FPS
                 frames = mklong2(VK_FRAMES_HI, VK_FRAMES_LO)
                 kernal_layers()
                 output_on()
-                if not (chain_repeat or loop_requested) and chain_start[chain_played - 1] > 0 {
+                if not again and chain_start[chain_played - 1] > 0 {
                     cx16.r0 = lsw(chain_start[chain_played - 1])
                     cx16.r1L = lsb(msw(chain_start[chain_played - 1]))
                     void vk(bank_a, A_SET_START_FRAME)
@@ -350,6 +361,11 @@ vkx {
             loop_requested = false
             return STOPPED
         }
+        if skip_key != 0 and VK_MANEXIT == skip_key {
+            VK_LOOP_FLAG = 0
+            loop_requested = false
+            return SKIPPED
+        }
         loop_requested = VK_LOOP_FLAG != 0
         return FINISHED
     }
@@ -358,6 +374,7 @@ vkx {
         ; VIDKIT plays what is loaded (for limit_jiffies at most: PLAY_TO_TIMER,
         ; which uses its own KeyController1 in place of kc1)
         play_start = jiffies()
+        VK_MANEXIT = 0                     ; (a skip of the video before must not stay)
         paused_total = 0
         play_offset = 0
         if not was_video
@@ -792,6 +809,34 @@ _j          jmp  $ffff
             sta  $00
             jsr  _j
             pla                 ; (keeps the carry)
+            sta  $00
+            rts
+_j          jmp  $ffff
+        }}
+    }
+
+    sub key_extra() {
+        ; VIDKIT's extra exit key: skip_key, or none (INIT clears it; set again
+        ; after each LOAD_MEDIA, in case a load clears it too)
+        if skip_key != 0
+            void vk_a(bank_a, A_SET_KEYEXTRA, skip_key)
+        else
+            void vk(bank_a, A_CLEAR_KEYEXTRA)
+    }
+
+    asmsub vk_a(ubyte bank @A, uword routine @R14, ubyte areg @Y) clobbers(A,X,Y) -> bool @Pc {
+        ; as vk, with a value in A for the routine
+        %asm {{
+            ldx  cx16.r14
+            stx  _j+1
+            ldx  cx16.r14+1
+            stx  _j+2
+            ldx  $00
+            phx
+            sta  $00
+            tya
+            jsr  _j
+            pla
             sta  $00
             rts
 _j          jmp  $ffff
