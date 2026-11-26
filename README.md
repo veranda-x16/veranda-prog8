@@ -3,10 +3,11 @@
 Write [Veranda](https://github.com/veranda-x16/veranda) applications (the
 Commander X16's GEOS-style desktop) in [Prog8](https://github.com/irmen/prog8)
 12.3.5, and play video and audio in them with **VIDKIT**, Anthony W. Henry's
-banked-RAM streaming library. This is the source of
-[VIDKIT Player](https://github.com/veranda-x16/vidkit-player) and the kit it
-was built with: a Prog8 compilation target for Veranda, its API as a Prog8
-library, a template and tests.
+banked-RAM streaming library. This is the kit: a Prog8 compilation target
+for Veranda, its API as a Prog8 library, VIDKIT's wrapper, a template and
+tests. [VIDKIT Player](https://github.com/veranda-x16/vidkit-player), the
+video and audio player made with it, has its own repository and builds
+against a tagged version of this one.
 
 | Folder | What |
 |---|---|
@@ -20,19 +21,35 @@ library, a template and tests.
 | `lib/discpal.p8`, `lib/reels.p8` | the CD's colours and the reels' pictures, generated (`tools/mkdisc.py`, `tools/mkreels.py`) |
 | `tools/mkdisc.py` | makes the CD: its sprite and 1 bpp pictures (an overlay record) and `lib/discpal.p8` |
 | `tools/vidkit_split.py` | VIDKIT-A000.BIN as three banked overlay records (and `vidkit_layout.p8`) |
+| `tools/vidkit.sha256` | the VIDKIT build `lib/vkx.p8` is written for (its fixed addresses): programs check theirs against it |
 | `tools/mkreels.py` | makes `lib/reels.p8` |
-| `apps/vidplayer/` | VIDKIT Player: the video and audio player, in the MOD Player's window |
 | `tests/vidkit/` | the excursion's test: audio with pause and stop, an SPI video, Veranda back after |
 | `tools/mkp8api.py` | makes `lib/vr.p8` from Veranda's `api/veranda.api` |
 | `template/` | a starting point: a window, a menu bar, about and quit |
 | `tests/callbacks/` | regression test: Veranda calls a Prog8 program back on every path (`appMain`, `keyVector`, a process, a menu routine, `sys.exit`) |
 
-## Building the template
+## Building
 
-You need `prog8c` 12.3.5, `64tass`, Python 3 and Veranda's SDK, installed
-from a Veranda checkout with `tools/mksdk.sh <folder>` (it holds
+You need `prog8c` 12.3.5 (or its jar and Java 17 or later), `64tass`,
+Python 3 and Veranda's SDK, installed from a Veranda checkout with
+`make sdk` (into its `build/sdk`) or `tools/mksdk.sh <folder>` (it holds
 `tools/vpack.py`, `tools/vrun` and the kernel in `bin/`). `make run` and
 `make test` also need the emulator and the R49 ROM.
+
+From the top, with a Veranda checkout beside this one (`../veranda`):
+
+    make -C ../veranda sdk
+    make PROG8C="java -jar /path/to/prog8c-12.3.5-all.jar"   # the template, the callback test
+    make test PROG8C=... EMU=/path/to/x16emu ROM=/path/to/rom.bin
+    make check-api                                            # lib/vr.p8 as ../veranda/api/veranda.api
+
+`VERANDA=` names another checkout, `VSDK=` another SDK. `make test-vidkit
+VIDKIT_BIN=... MEDIA="..."` runs `tests/vidkit` (it needs VIDKIT's binary
+and media files on an SD card image). The GitHub workflow
+(`.github/workflows/ci.yml`) runs `check-api`, the build and `make test`
+on each push and weekly, against Veranda's main (or the same tag).
+
+### The template by itself
 
     cd template
     make VSDK=/path/to/sdk                                  # "Prog8 Template.cvt"
@@ -52,19 +69,12 @@ instead, put it on the card as `AUTOSTART.cvt` with `VERANDA.SYS` (Veranda's
 Copy the `.cvt` to the SD card (or the emulator's host folder) and open it
 from the desktop.
 
-## Building VIDKIT Player
+## VIDKIT Player
 
-The player also needs VIDKIT itself, `VIDKIT-A000.BIN` (VIDKIT's library
-binary, loaded at `$A000`), which is packed into the program as three banked
-overlay records:
-
-    cd apps/vidplayer
-    make VSDK=/path/to/sdk VIDKIT_BIN=/path/to/VIDKIT-A000.BIN    # "build/VIDKIT Player.cvt"
-    make VSDK=... VIDKIT_BIN=... EMU=... ROM=... MEDIA="a.SPV b.WAV" test
-
-`make test` builds a test copy (AUTOTEST), puts it on an SD card image with
-the media as `AUTOSTART.cvt` and plays the folder headless: a WAV, two
-videos in a row, a stop part way; it checks the bookmarks it leaves.
+[veranda-x16/vidkit-player](https://github.com/veranda-x16/vidkit-player)
+holds the player's source and VIDKIT's binary (`vendor/vidkit/`); its
+`TOOLKIT` file names the version of this kit it builds with, and its
+Makefile reads this kit's `lib/`, `target/` and `tools/` (`P8KIT=`).
 
 ## How a Veranda program runs
 
@@ -116,7 +126,8 @@ play is an *excursion*:
 3. It plays: `vkx.control` (a sub of yours) runs every frame - the mouse
    (`vkx.mouse_poll`), `vkx.stop_request`, `vkx.pause_request`; for audio
    `vkx.frame_driver` draws (vktape: an audio CD sprite whose sheen turns
-   by palette rotation, `vktape.disc_load`/`disc_idle`, or the tape reels). During audio the pointer you see is
+   by palette rotation, `vktape.disc_load`/`disc_idle`, `disc_restore` after
+   the play for palette entries 32-47, or the tape reels). During audio the pointer you see is
    sprite 2, a copy of Veranda's, moved by `mouse_poll` to Veranda's
    coordinates (`vkx.mouse_x`, `mouse_y`); sprite 0, which the KERNAL keeps
    moving, shows a blank 8 x 8 picture.
@@ -125,6 +136,9 @@ play is an *excursion*:
    Each video fades to black and the next one starts with no return to
    Veranda; the run ends at a name that isn't a video, at Esc, or at an
    SPI video on HostFS. `vkx.chain_played` says how many of the chain played.
+   A stop (Esc, `stop_request`) always ends the play and the run, even
+   with VIDKIT's loop (F5) on; `vkx.loop_requested` is set only for a
+   play that finished with F5 on (play it again if you like).
    Start points: `vkx.start_frame` (a video), `vkx.start_jiffies` (audio;
    its elapsed time then counts from there), `vkx.chain_start[k]` (each
    chained video); play() clears them all. `vkx.played_jiffies`: how far
@@ -137,9 +151,17 @@ play is an *excursion*:
 
 VIDKIT comes inside the program: `overlays = banked` and `api` 2 or more
 in `app.hdr`, and the three records from `tools/vidkit_split.py` after the
-program in `vpack.py`'s arguments (see `apps/vidplayer/Makefile`).
+program in `vpack.py`'s arguments (see `tests/vidkit/Makefile`, or VIDKIT
+Player's Makefile). The binary must be the build `tools/vidkit.sha256`
+names.
 `vkx.setup()` once at the start. Play from the main loop (appMain), not
 from inside a menu's or an icon's routine, with no file open.
+
+Veranda's screen blanking (`vr.blankDelay` seconds without input; VERA's
+output turned off) knows nothing of a play. A video never starts with the
+output off (`vkx` turns it on, and puts Veranda's DC_VIDEO back after),
+but a program that plays files in a row should hold the blanking off for
+the run: keep `vr.blankDelay`, set it to 0, put it back when the run ends.
 
 ## Testing in the emulator
 
@@ -148,7 +170,7 @@ from inside a menu's or an icon's routine, with no file open.
 - SPI (high-bandwidth) videos play from an SD card image only: Veranda's
   `tools/vcard.py make` writes one (files contiguous), run with `-sdcard`.
   HostFS doesn't follow symbolic links: copy the media.
-- `apps/vidplayer`: `make test` plays its folder by itself (AUTOTEST).
+- VIDKIT Player: `make test` plays its folder by itself (AUTOTEST).
 
 ## Prog8 traps met here
 
@@ -182,8 +204,6 @@ ones (`strings`, `conv`, `math`, `sorting`, `buffers` ...) work. Don't use
 - **Veranda** by Marcin Spoczynski, MIT licence: `lib/vr.p8` is generated
   from its `api/veranda.api`; `lib/vrlook.p8` ports its SDK's `theme.c`,
   `themedraw.c` and `vrwin.c`.
-- **Veranda MOD Player** ([veranda-x16/mod-player](https://github.com/veranda-x16/mod-player)),
-  MIT licence: VIDKIT Player's window follows its layout, look and pictures.
 - **VIDKIT** by Anthony W. Henry, MIT licence: `lib/vkx.p8` follows its API
   and memory map.
 - **Prog8** by Irmen de Jong, GPL 3: the compiler; the shared libraries

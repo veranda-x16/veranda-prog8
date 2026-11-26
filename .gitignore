@@ -1,0 +1,7 @@
+build/
+*.cvt
+*.img
+console.txt
+dump*.bin
+__pycache__/
+VIDKIT-A000.BIN

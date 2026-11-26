@@ -9,7 +9,7 @@
 # make run and make test also need EMU (x16emu) and ROM (the R49 rom.bin).
 
 KIT    ?= ..
-VSDK   ?= $(KIT)/../veranda/sdk
+VSDK   ?= $(KIT)/../veranda/build/sdk
 PROG8C ?= prog8c
 NAME   := $(shell sed -n 's/^name *= *//p' app.hdr)
 MAIN   := main.p8

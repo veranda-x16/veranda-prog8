@@ -11,7 +11,8 @@
 ;     disc_load(bank) once (the picture into VRAM), disc_idle() draws its
 ;     1 bpp picture into the bitmap for while nothing plays; the sprite
 ;     shows over it from the driver's first call (vkx puts the sprites'
-;     attributes back after the play, which hides it again).
+;     attributes back after the play, which hides it again); disc_restore()
+;     after the play puts palette entries 32-47 back as they were.
 ;   - two tape reels (32 x 32, 1 bpp, reels.p8) turning in the front
 ;     screen's bitmap - only below vktape.threshold bytes a second: at higher
 ;     rates the reels stand still, so the stream keeps the CPU (as the X16
@@ -104,13 +105,25 @@ vktape {
         cx16.ram_bank = old
     }
 
+    ubyte[32] pal_saved                ; palette entries 32-47 as they were before disc_show
+    bool  pal_changed
+
     sub disc_show() {
-        ; in a play (the driver's first call): its colours, then the sprite on
+        ; in a play (the driver's first call): its colours (the entries there
+        ; before kept for disc_restore), then the sprite on
         ubyte i
         cx16.VERA_CTRL = 0
         cx16.VERA_ADDR_L = lsb((DISC_PAL as uword) * 32)
         cx16.VERA_ADDR_M = $FA
         cx16.VERA_ADDR_H = $11
+        if not pal_changed {
+            for i in 0 to 31
+                pal_saved[i] = cx16.VERA_DATA0
+            cx16.VERA_ADDR_L = lsb((DISC_PAL as uword) * 32)
+            cx16.VERA_ADDR_M = $FA
+            cx16.VERA_ADDR_H = $11
+            pal_changed = true
+        }
         for i in 0 to 31
             cx16.VERA_DATA0 = discpal.colours[i]
         vkx.vram_at($1FC00 + (DISC_SPR as long) * 8)
@@ -123,6 +136,21 @@ vktape {
         cx16.VERA_DATA0 = 3 << 2                            ; in front of the layers
         cx16.VERA_DATA0 = $F0 | DISC_PAL                    ; 64 x 64
         disc_shown = true
+    }
+
+    sub disc_restore() {
+        ; after a play (vkx.play has returned): palette entries 32-47 as they
+        ; were before disc_show; nothing when it did not run
+        if not pal_changed
+            return
+        ubyte i
+        cx16.VERA_CTRL = 0
+        cx16.VERA_ADDR_L = lsb((DISC_PAL as uword) * 32)
+        cx16.VERA_ADDR_M = $FA
+        cx16.VERA_ADDR_H = $11
+        for i in 0 to 31
+            cx16.VERA_DATA0 = pal_saved[i]
+        pal_changed = false
     }
 
     sub disc_turn() {

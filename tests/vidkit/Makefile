@@ -2,12 +2,13 @@
 # with the program as AUTOSTART.cvt, VERANDA.SYS and the media, and runs it.
 #   VIDKIT_BIN   VIDKIT-A000.BIN      MEDIA   the media files for the card
 KIT     := ../..
-VSDK    ?= $(KIT)/../veranda/sdk
+VSDK    ?= $(KIT)/../veranda/build/sdk
 VTOOLS  ?= $(VSDK)/tools
 PROG8C  ?= prog8c
 EMU     ?= x16emu
 ROM     ?= rom.bin
 VIDKIT_BIN ?= VIDKIT-A000.BIN
+VIDKIT_SUM ?= $(shell sed -n "s/  VIDKIT-A000.BIN$$//p" $(KIT)/tools/vidkit.sha256)
 MEDIA   ?=
 BUILD   := build
 LIB     := $(abspath $(KIT)/lib)
@@ -17,6 +18,9 @@ all: $(BUILD)/VKXTest.cvt
 
 $(BUILD)/vidkit_layout.p8 $(BUILD)/vidkit.1 $(BUILD)/vidkit.2 $(BUILD)/vidkit.3: $(VIDKIT_BIN)
 	mkdir -p $(BUILD)
+	@# vkx.p8 calls into VIDKIT at fixed addresses: only the release it was written for will do
+	@[ "$(VIDKIT_SUM)" = any ] || echo "$(VIDKIT_SUM)  $(VIDKIT_BIN)" | sha256sum -c --quiet - \
+		|| { echo "$(VIDKIT_BIN): not the VIDKIT release vkx.p8 expects (tools/vidkit.sha256)"; exit 1; }
 	python3 -I $(KIT)/tools/vidkit_split.py "$(VIDKIT_BIN)" $(BUILD)
 
 $(BUILD)/veranda.properties: $(KIT)/target/veranda.properties

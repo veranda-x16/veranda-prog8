@@ -86,7 +86,7 @@ vkx {
     bool  was_video
     bool  was_audio
     bool  was_spi                      ; a high-bandwidth (SD card only) video
-    bool  loop_requested               ; F5 was pressed during play (VIDKIT's LOOP_FLAG)
+    bool  loop_requested               ; F5 was pressed during play (VIDKIT's LOOP_FLAG) and it was not stopped
     long  frames                       ; a video's frame count
     long  end_frame                    ; a video: the frame it stopped at
     ubyte fps                          ; a video: its frames per second (the header's byte)
@@ -253,6 +253,7 @@ vkx {
             save_vram()
             mouse_off()
             kernal_layers()
+            output_on()
             if start_frame > 0 {
                 cx16.r0 = lsw(start_frame)
                 cx16.r1L = lsb(msw(start_frame))
@@ -272,16 +273,14 @@ vkx {
 
         play_now()
 
-        result = FINISHED
-        if VK_MANEXIT == $FF or stop_request
-            result = STOPPED
-        loop_requested = VK_LOOP_FLAG != 0
+        result = ended()
         volume = VK_VOLUME
         chain_played = 0
         if was_video {
             video_out()
             ; a run of videos: the next straight after, Veranda left parked
-            while result == FINISHED or loop_requested {
+            ; (a stop - Esc, the Stop button, stop_request - always ends it, F5 or not)
+            while result == FINISHED {
                 uword next = 0
                 if chain_repeat or loop_requested
                     next = basename
@@ -304,16 +303,14 @@ vkx {
                 fps = VK_FPS
                 frames = mklong2(VK_FRAMES_HI, VK_FRAMES_LO)
                 kernal_layers()
+                output_on()
                 if not (chain_repeat or loop_requested) and chain_start[chain_played - 1] > 0 {
                     cx16.r0 = lsw(chain_start[chain_played - 1])
                     cx16.r1L = lsb(msw(chain_start[chain_played - 1]))
                     void vk(bank_a, A_SET_START_FRAME)
                 }
                 play_now()
-                result = FINISHED
-                if VK_MANEXIT == $FF or stop_request
-                    result = STOPPED
-                loop_requested = VK_LOOP_FLAG != 0
+                result = ended()
                 volume = VK_VOLUME
                 video_out()
             }
@@ -344,6 +341,19 @@ vkx {
         return result
     }
 
+    sub ended() -> ubyte {
+        ; after play_now: FINISHED or STOPPED, and loop_requested. A stop wins over
+        ; VIDKIT's F5 loop: LOOP_FLAG stays set after Esc, and taking it as a loop
+        ; request then played the video again and again (Esc could never end it)
+        if VK_MANEXIT == $FF or stop_request {
+            VK_LOOP_FLAG = 0
+            loop_requested = false
+            return STOPPED
+        }
+        loop_requested = VK_LOOP_FLAG != 0
+        return FINISHED
+    }
+
     sub play_now() {
         ; VIDKIT plays what is loaded (for limit_jiffies at most: PLAY_TO_TIMER,
         ; which uses its own KeyController1 in place of kc1)
@@ -359,6 +369,17 @@ vkx {
         } else
             void vk(bank_a, A_PLAY_MEDIA)
         played_jiffies = elapsed_jiffies()
+    }
+
+    sub output_on() {
+        ; a video never starts on a blanked screen: Veranda's blanking (V184)
+        ; clears DC_VIDEO's output mode (bits 0-1). If it is 0, VGA for the
+        ; video; leave() puts Veranda's DC_VIDEO back whole (and its wake, at
+        ; the next input, its own mode). Programs should also hold the
+        ; blanking off for a run of plays: vr.blankDelay = 0, then back.
+        cx16.VERA_CTRL = 0
+        if (cx16.VERA_DC_VIDEO & 3) == 0
+            cx16.VERA_DC_VIDEO |= 1
     }
 
     sub video_out() {
