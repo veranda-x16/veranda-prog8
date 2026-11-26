@@ -139,6 +139,11 @@ play is an *excursion*:
    A stop (Esc, `stop_request`) always ends the play and the run, even
    with VIDKIT's loop (F5) on; `vkx.loop_requested` is set only for a
    play that finished with F5 on (play it again if you like).
+   A skip key: `vkx.skip_key` (e.g. 9, Tab; 0 for none) is VIDKIT's
+   KEY_EXTRA for the play: pressing it ends the play as `SKIPPED`, and a
+   video run goes on to the next name (never the same one again). With
+   `vkx.chain_auto` false only a skip goes on to the next video; one that
+   plays to its end ends the run.
    Start points: `vkx.start_frame` (a video), `vkx.start_jiffies` (audio;
    its elapsed time then counts from there), `vkx.chain_start[k]` (each
    chained video); play() clears them all. `vkx.played_jiffies`: how far
