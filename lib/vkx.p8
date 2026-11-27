@@ -261,8 +261,7 @@ vkx {
             fade(pal_work, 0)
             save_vram()
             mouse_off()
-            kernal_layers()
-            output_on()
+            video_screen()
             if start_frame > 0 {
                 cx16.r0 = lsw(start_frame)
                 cx16.r1L = lsb(msw(start_frame))
@@ -313,8 +312,7 @@ vkx {
                 key_extra()
                 fps = VK_FPS
                 frames = mklong2(VK_FRAMES_HI, VK_FRAMES_LO)
-                kernal_layers()
-                output_on()
+                video_screen()
                 if not again and chain_start[chain_played - 1] > 0 {
                     cx16.r0 = lsw(chain_start[chain_played - 1])
                     cx16.r1L = lsb(msw(chain_start[chain_played - 1]))
@@ -386,6 +384,53 @@ vkx {
         } else
             void vk(bank_a, A_PLAY_MEDIA)
         played_jiffies = elapsed_jiffies()
+    }
+
+    ubyte border                          ; DC_BORDER for the video playing (kc1 keeps it)
+
+    sub video_screen() {
+        ; VERA as a standalone VIDKIT player (PLAYLIST, PLAYPARTS) has it before
+        ; each video, the first and every chained one: video memory $00000-$1AFFF
+        ; cleared (the last video's frame and sprite buffers: a skip leaves a
+        ; frame half written; as the players' verafx.clear), the KERNAL's
+        ; layers, VGA on, and the border: palette entry 16 below 8 bits a
+        ; pixel, else 0 (an 8 bpp video's palette, new each frame, would make
+        ; any other entry flash in the bars round a boxed picture)
+        vram_clear()
+        kernal_layers()
+        output_on()
+        border = 0
+        if @($0505) < 8                     ; the SPV header's bits a pixel
+            border = $10
+        cx16.VERA_CTRL = 0
+        @($9f2c) = border                   ; DC_BORDER (DCSEL 0)
+    }
+
+    asmsub vram_clear() clobbers(A,X,Y) {
+        ; VRAM $00000-$1AFFF to 0: 256 + 176 pages (the palette black meanwhile)
+        %asm {{
+            stz  $9f25
+            stz  $9f20
+            stz  $9f21
+            lda  #$10                   ; bank 0, increment 1
+            sta  $9f22
+            lda  #0
+            ldx  #0
+-           ldy  #0
+-           sta  $9f23
+            dey
+            bne  -
+            dex
+            bne  --
+            ldx  #176
+-           ldy  #0
+-           sta  $9f23
+            dey
+            bne  -
+            dex
+            bne  --
+            rts
+        }}
     }
 
     sub output_on() {
@@ -477,6 +522,12 @@ vkx {
         ; screen_init): VIDKIT sets the mode with the KERNAL's screen_mode, which
         ; sizes the layers but keeps their VRAM bases - with Veranda's colour map
         ; on, layer 1 is Veranda's bitmap and would show through the video
+        ; (interrupts off: with DCSEL 1 below, $9F2C is VSTOP; an interrupt that
+        ; put DCSEL back to 0 in between turned a window write into the border)
+        %asm {{
+            php
+            sei
+        }}
         cx16.VERA_CTRL = 0
         @($9f34) = $60                      ; layer 1: text, 128 x 64 map, 1 bpp
         @($9f35) = lsb($1B000 >> 9)         ; its map at $1B000
@@ -492,11 +543,14 @@ vkx {
         @($9f32) = 0
         @($9f33) = 0
         cx16.VERA_CTRL = 2                  ; the display window: the whole screen
-        @($9f29) = 0
+        @($9f29) = 0                        ; HSTART, HSTOP: bits 9-2
         @($9f2a) = 640 >> 2
-        @($9f2b) = 0
-        @($9f2c) = 480 >> 2
+        @($9f2b) = 0                        ; VSTART, VSTOP: bits 8-1
+        @($9f2c) = 480 >> 1
         cx16.VERA_CTRL = 0
+        %asm {{
+            plp
+        }}
     }
 
     sub reopen_cmd() {
@@ -670,11 +724,22 @@ vkx {
     ; ---------------------------------------------------------------- VIDKIT's hooks
 
     asmsub kc1() {
-        ; KeyController1, every frame: audio's end of file (as VIDKIT's AudioCheck),
+        ; KeyController1, every frame: a video's border (video_screen), audio's
+        ; end of file (as VIDKIT's AudioCheck),
         ; the program's control routine, the stop and pause requests; then
         ; kbdbuf_peek (z clear: a key waits, VIDKIT's own keys handle it)
         %asm {{
-            lda  p8v_was_audio
+            lda  p8v_was_video
+            beq  +
+            ; a video: its border every frame (DCSEL and ADDRSEL put back as they were)
+            lda  $9f25
+            pha
+            stz  $9f25
+            lda  p8v_border
+            sta  $9f2c
+            pla
+            sta  $9f25
++           lda  p8v_was_audio
             beq  +
             jsr  $ffb7                  ; READST
             beq  +
