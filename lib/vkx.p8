@@ -64,7 +64,10 @@ vkx {
     long  start_jiffies                ; > 0: audio starts here (SET_STARTTIME_JIFFIES); its
                                        ; elapsed time then counts from here
                                        ; (play() clears both: set them for each play)
-    ubyte volume = 10                  ; VIDKIT's PCM volume, 1-15 (kept across plays)
+    ubyte volume = 10                  ; VIDKIT's PCM volume, 0-15 (kept across plays; 0 is
+                                       ; taken as unset, 10, unless keep_volume)
+    bool  keep_volume                  ; set: a volume of 0 (muted) is kept for this play - e.g.
+                                       ; a list going on by itself; play() clears it
     ubyte fade_steps = 12              ; palette fades: steps, one a jiffy
     uword control                      ; a sub: called every frame while media plays (VIDKIT's
                                        ; KeyController1), audio and video: poll the mouse
@@ -198,6 +201,8 @@ vkx {
     sub play(str basename) -> ubyte {
         ; basename without its extension: VIDKIT looks for .SPV, .WAV, .ZCM
         ubyte result = NOT_FOUND
+        bool keep = keep_volume
+        keep_volume = false
         was_video = false
         was_audio = false
         was_spi = false
@@ -242,7 +247,7 @@ vkx {
             reopen_cmd()
             return NEEDS_SD
         }
-        if volume == 0 or volume > 15
+        if volume > 15 or (volume == 0 and not keep)
             volume = 10
         VK_VOLUME = volume
         ; every frame: the program's control routine, the stop and pause requests
