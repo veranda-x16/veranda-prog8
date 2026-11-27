@@ -144,6 +144,9 @@ play is an *excursion*:
    video run goes on to the next name (never the same one again). With
    `vkx.chain_auto` false only a skip goes on to the next video; one that
    plays to its end ends the run.
+   The volume (`vkx.volume`, 0-15) is kept from play to play; 0 is taken
+   as unset (10) unless `vkx.keep_volume` is set for that play (a list
+   going on by itself, where muted should stay muted).
    Start points: `vkx.start_frame` (a video), `vkx.start_jiffies` (audio;
    its elapsed time then counts from there), `vkx.chain_start[k]` (each
    chained video); play() clears them all. `vkx.played_jiffies`: how far
